@@ -313,6 +313,11 @@ export class Game {
     this.trapHit = new Map();
     this.tiltWarned = false;
     this.titanHinted = false;
+    // Titan eğiticisi: ilk titan karşılaşmasında (bir kez). Önceki bölümlerde basılı tutup
+    // sürüklemeye alışan oyuncu burada KISA DOKUNMASI gerektiğini görmüyordu.
+    // Adım 0: titana dokun (halat at), 1: boynuna dokun ve kes, 2: bitti. Bitene kadar titan bekler.
+    this.tut = (spec.type === 'titan' || spec.type === 'titanwar') && loadNum('rk3dTitanTut', 0) < 1 ? { step: 0, t: 0, drag: 0, miss: 0 } : null;
+    this.dragNag = 0; this.lastTapT = 0;
     const mounted = spec.type === 'horse' || spec.type === 'battle';
     // Titanlara karşı: halat ve çift kılıç.
     this.titanMode = spec.type === 'titan' || spec.type === 'titanwar';
@@ -548,6 +553,12 @@ export class Game {
 
   // Ayarlardan: bulunduğun seviyeden sonraki ilk at / titan / platform seviyesine ya da
   // ızgara ortamına atla.
+  // Ayarlardaki "Seviye 1'e dön": ilerlemeyi ve titan eğiticisini sıfırlar.
+  resetProgress() {
+    saveNum('rk3dTitanTut', 0);
+    this.startLevel(1);
+  }
+
   jumpTo(type) {
     let n = this.level;
     while (levelSpec(n).type !== type && levelSpec(n).env !== type) n++;
@@ -601,8 +612,10 @@ export class Game {
     this.time += h;
     this.world.setLoad(this.chars);
     this.world.step(h, this.player);
-    for (const t of this.titans) if (t.alive) { this.titanSteam(t, h); this.titanDodge(t); }
-    if (this.spec.type === 'titanwar') this.allyWaves(h);
+    const frozen = this.tut && this.tut.step < 2;
+    if (this.tut) this.stepTut(h);
+    if (!frozen) for (const t of this.titans) if (t.alive) { this.titanSteam(t, h); this.titanDodge(t); }
+    if (this.spec.type === 'titanwar' && !frozen) this.allyWaves(h);
     if (this.foeWaves) this.stepWaves(h);
     if (this.world.env.ship && this.phase === 'play') this.shipEvents(h);
     for (const hs of this.horses) {
@@ -635,7 +648,7 @@ export class Game {
         t[key] = down;
       }
     }
-    for (const c of this.chars) { c.copyBlade(); c.update(h); }
+    for (const c of this.chars) { c.copyBlade(); if (!frozen || c.isPlayer || !c.alive) c.update(h); }
     this.separate();
     const env = this.world, hp = this.lastH;
     for (const c of this.chars) {
@@ -790,6 +803,50 @@ export class Game {
     if (pl.y < 0.05) { pl.vy = Math.max(pl.vy, 4.5); pl.y = 0.03; }
     Sfx.rope();
     if (hit) Sfx.thunk();
+    this.lastTapT = this.time;
+    if (this.tut && this.tut.step === 0) { if (hit) this.tutNext(); else this.tut.miss = 1.6; }
+  }
+
+  // ---------- titan eğiticisi ----------
+  tutNext() {
+    const tu = this.tut;
+    tu.step++; tu.t = 0; tu.miss = 0;
+    Sfx.combo(6);
+    if (tu.step >= 2) {
+      saveNum('rk3dTitanTut', 1);
+      const t = this.titans.find((x) => x.alive);
+      this.hud.show('TAMAM!', 'Uçarken boynuna değ · 4 darbe öldürür', 2.4);
+      if (t) t.steamT = Math.max(t.steamT, 6);
+    }
+  }
+
+  stepTut(h) {
+    const tu = this.tut, inp = this.input;
+    tu.t += h;
+    tu.miss = Math.max(0, tu.miss - h);
+    // Basılı tutup sürüklüyorsa (önceki bölümlerin alışkanlığı) uyar.
+    tu.drag = inp.stick.id !== null && inp.tapStart.moved > 14 ? tu.drag + h : Math.max(0, tu.drag - h * 2);
+    // Boyna uzun süre değemezse adımı geç (takılıp kalmasın).
+    if (tu.step === 1 && tu.t > 9 && !this.player.rope) this.tutNext();
+    if (tu.step >= 2 && tu.t > 0.1) this.tut = null;
+  }
+
+  // Ekranda nereyi göstereceğimiz: adım 0 titanın göğsü, adım 1 boynu.
+  tutView() {
+    const tu = this.tut;
+    if (!tu || tu.step > 1) return null;
+    const t = this.camTarget && this.camTarget.titan && this.camTarget.alive ? this.camTarget : this.titans.find((x) => x.alive);
+    if (!t) return null;
+    const P = t.rag.pts, A = tu.step === 0 ? P[J.SPINE] : P[J.NECK];
+    const q = this.project(A.x, A.y, A.z);
+    const touch = this.input.touchMode;
+    const verb = touch ? 'DOKUN' : 'TIKLA';
+    return {
+      step: tu.step, x: q ? q.x : null, y: q ? q.y : null,
+      title: tu.step === 0 ? `Titana KISA ${verb}` : `Şimdi BOYNUNA ${verb}`,
+      sub: tu.step === 0 ? 'Halat atıp ona uçarsın' : 'Oraya uçarken kılıcın boynu keser',
+      warn: tu.drag > 0.35 ? (touch ? 'Basılı tutup sürükleme: KISA DOKUN!' : 'Sürükleme: KISA TIKLA!') : tu.miss > 0 ? 'Titanın ÜSTÜNE dokun' : null,
+    };
   }
 
   pickTitan(t, sx, sy) {
@@ -1239,6 +1296,7 @@ export class Game {
       o.stun = 0.6; o.state = 'stagger'; this.cancelSwing(o);
       o.steamT = Math.min(o.steamT, 1.0);
       this.fx.popup(o.x, y, o.z, `BOYUN! ${o.neckHp} darbe kaldı`, '#ffd23f', 26, 1.3, true);
+      if (this.tut && this.tut.step === 1 && a.isPlayer) this.tutNext();
       this.slowmo(0.2, 0.3);
       this.shake(0.2);
       Sfx.slice();
@@ -1481,6 +1539,12 @@ export class Game {
     const pl = this.player, P = pl.rag.pts[J.PELVIS];
     this.world.followShadow(P.x, P.z);
     this.renderer.render(this.scene, this.camera);
+    this.hud.tut = this.tut ? this.tutView() : null;
+    if (this.hud.tut) this.hintT = 0;
+    // Eğiticiden sonra da: titan bölümünde yerde uzun süre sürükleyip hiç dokunmayana hatırlat.
+    const inp = this.input;
+    if (this.titanMode && !this.tut && this.phase === 'play' && pl.alive && !pl.rope && inp.stick.id !== null && this.time - this.lastTapT > 6) this.dragNag += 1 / 60; else this.dragNag = Math.max(0, this.dragNag - 1 / 30);
+    this.hud.nag = this.dragNag > 2.5 ? (inp.touchMode ? 'Titanda sürükleme yetmez: KISA DOKUN, halat at' : 'Titanda sürükleme yetmez: KISA TIKLA, halat at') : null;
     this.hud.draw(this.projectFn, this.fx.popups, this.input, this.hintT, this.player, this.spec.env === 'grid' || this.spec.env === 'ice' ? this.spec.env : this.spec.type);
   }
 }

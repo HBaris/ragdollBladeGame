@@ -35,6 +35,7 @@ export class Hud {
           <button data-jump="titan">Titan</button>
           <button data-jump="titanwar">Titan savaşı</button>
         </div>
+        <button id="s-reset">Seviye 1'e dön</button>
         <button id="s-close">Kapat</button>
       </div>`;
     this.lv = root.querySelector('#lv');
@@ -47,6 +48,21 @@ export class Hud {
     root.querySelector('#b-restart').addEventListener('click', () => game.restartLevel());
     root.querySelector('#b-gear').addEventListener('click', () => { this.settings.hidden = !this.settings.hidden; this.refreshSettings(); });
     root.querySelector('#s-close').addEventListener('click', () => { this.settings.hidden = true; });
+    // Baştan başla: ilerleme silindiği için ikinci dokunuşta olur (3 sn içinde).
+    const reset = root.querySelector('#s-reset');
+    reset.addEventListener('click', () => {
+      if (!this.resetArm) {
+        this.resetArm = true;
+        reset.textContent = 'Emin misin? Tekrar dokun';
+        clearTimeout(this.resetTimer);
+        this.resetTimer = setTimeout(() => { this.resetArm = false; reset.textContent = "Seviye 1'e dön"; }, 3000);
+        return;
+      }
+      this.resetArm = false; clearTimeout(this.resetTimer);
+      reset.textContent = "Seviye 1'e dön";
+      this.settings.hidden = true;
+      game.resetProgress();
+    });
     root.querySelector('#s-sound').addEventListener('click', () => { game.toggleSound(); this.refreshSettings(); });
     root.querySelector('#s-quality').addEventListener('click', () => { game.toggleQuality(); this.refreshSettings(); });
     root.querySelector('#s-music').addEventListener('click', () => { Sfx.init(); Sfx.toggleMusic(); this.refreshSettings(); });
@@ -195,6 +211,43 @@ export class Hud {
       if (mode === 'ice') lines = ['Buz yüzüyor: ağırlık hangi yana toplanırsa o yan batar', 'Batan kenar su olur: orada duran düşer', 'Düşmanları kenara topla, sen ortada kal'];
       lines.forEach((l, i) => { const y = this.H * 0.72 + i * 22 * u; c.strokeText(l, this.W / 2, y); c.fillText(l, this.W / 2, y); });
       c.globalAlpha = 1;
+    }
+
+    // Titan eğiticisi: dokunulacak yerde atan bir halka ve parmak, üstte büyük yazı.
+    const font = (w, px) => `${w} ${Math.round(px)}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+    const fitText = (txt, w, px, y, fill, lw) => {
+      c.font = font(w, px);
+      const k = Math.min(1, (this.W - 28) / c.measureText(txt).width);
+      c.font = font(w, px * k);
+      c.lineWidth = lw; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.fillStyle = fill;
+      c.strokeText(txt, this.W / 2, y); c.fillText(txt, this.W / 2, y);
+    };
+    const tu = this.tut;
+    if (tu) {
+      const now = performance.now() / 1000, pulse = (now * 1.4) % 1;
+      c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+      c.fillStyle = 'rgba(0,0,0,0.28)';
+      c.fillRect(0, this.H * 0.14, this.W, 92 * u);
+      fitText(tu.title, 800, 26 * u, this.H * 0.14 + 30 * u, '#ffd23f', 6);
+      fitText(tu.sub, 700, 15 * u, this.H * 0.14 + 64 * u, '#fff', 4);
+      if (tu.x !== null && tu.x > 0 && tu.x < this.W && tu.y > 0 && tu.y < this.H) {
+        const r0 = 16 * u;
+        c.strokeStyle = '#ffd23f';
+        c.globalAlpha = 1 - pulse; c.lineWidth = 4;
+        c.beginPath(); c.arc(tu.x, tu.y, r0 + pulse * 34 * u, 0, Math.PI * 2); c.stroke();
+        c.globalAlpha = 1; c.lineWidth = 3;
+        c.beginPath(); c.arc(tu.x, tu.y, r0, 0, Math.PI * 2); c.stroke();
+        // Parmak: kısa bir basma hareketi (aşağı-yukarı), sürükleme değil.
+        const press = Math.max(0, Math.sin(now * Math.PI * 2.8)) * 8 * u;
+        const fx = tu.x + 14 * u, fy = tu.y + 18 * u + press;
+        c.fillStyle = '#fff'; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 2;
+        c.beginPath(); c.ellipse(fx, fy + 22 * u, 13 * u, 17 * u, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.beginPath(); c.rect(fx - 6 * u, fy - 4 * u, 12 * u, 30 * u); c.fill(); c.stroke();
+      }
+      if (tu.warn) fitText(tu.warn, 800, 26 * u, this.H * 0.7, '#ff5a36', 6);
+    } else if (this.nag) {
+      c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+      fitText(this.nag, 800, 18 * u, this.H * 0.7, '#ffd23f', 5);
     }
   }
 }
